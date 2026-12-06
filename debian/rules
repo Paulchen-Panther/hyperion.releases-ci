@@ -2,15 +2,31 @@
 
 #export DH_VERBOSE=1
 
+include /usr/share/dpkg/architecture.mk
+
 SHELL := /bin/bash
 BUILDDIR := build
 TARGET := debian/tmp
+
+# Cross build: use the tools of the target architecture and ignore the packages of the build machine (multiarch).
+# SYSROOT is an optional separate root file system of the target architecture with its own package database.
+ifneq ($(DEB_BUILD_ARCH),$(DEB_HOST_ARCH))
+	DPKG_ADMINDIR := $(if $(SYSROOT),--admindir=$(SYSROOT)/var/lib/dpkg)
+	OBJDUMP := $(DEB_HOST_GNU_TYPE)-objdump
+	STRIP := $(DEB_HOST_GNU_TYPE)-strip
+	DROP_BUILD_ARCH := sed '/:$(DEB_BUILD_ARCH):/d'
+else
+	DPKG_ADMINDIR :=
+	OBJDUMP := objdump
+	STRIP := strip
+	DROP_BUILD_ARCH := cat
+endif
 
 # libcec currently not linked in hyperion therefore not recognizable but hardcoded in FIND_DEPENDS
 REQUIRED_DEPS := libusb libasound libmbedtls libturbojpeg libcec libpython3
 
 # get qt version and set qt deps depending on version
-QT6_PACKAGE_VERSION := $(shell dpkg-query -W -f '$${Version}' libqt6widgets6* 2>/dev/null || echo 0)
+QT6_PACKAGE_VERSION := $(shell dpkg-query $(DPKG_ADMINDIR) -W -f '$${Version}' libqt6widgets6* 2>/dev/null || echo 0)
 ifeq (ok,$(shell dpkg --compare-versions "$(QT6_PACKAGE_VERSION)" "ge" "6.0" && echo ok))
 	QT_DEPS := qt6-qpa-plugins libqt6network6 libqt6widgets6 libqt6sql6 libqt6serialport6 libqt6sql6-sqlite libqt6websockets6
 else
@@ -19,9 +35,9 @@ endif
 
 FIND_DEPENDS = $(shell \
 	PACKAGES=(); \
-	PACKAGES+=("$$(dpkg -S "libcec.so" 2>/dev/null | cut -d : -f 1 | sed '/-dev/d' | head -1)"); \
-	for SHARED_LIB in $$(objdump -p $(BUILDDIR)/bin/hyperiond | awk '/NEEDED/{ print $$2 }'); do \
-		PACKAGES+=("$$(dpkg -S $$(basename "$$SHARED_LIB") 2>/dev/null | cut -d : -f 1 | sed '/-dev/d' | head -1)"); \
+	PACKAGES+=("$$(dpkg $(DPKG_ADMINDIR) -S "libcec.so" 2>/dev/null | $(DROP_BUILD_ARCH) | cut -d : -f 1 | sed '/-dev/d' | head -1)"); \
+	for SHARED_LIB in $$($(OBJDUMP) -p $(BUILDDIR)/bin/hyperiond | awk '/NEEDED/{ print $$2 }'); do \
+		PACKAGES+=("$$(dpkg $(DPKG_ADMINDIR) -S $$(basename "$$SHARED_LIB") 2>/dev/null | $(DROP_BUILD_ARCH) | cut -d : -f 1 | sed '/-dev/d' | head -1)"); \
 	done; \
 	RESULT=(); \
 	for LIB in $(REQUIRED_DEPS); do \
@@ -33,7 +49,7 @@ FIND_DEPENDS = $(shell \
 		done; \
 	done; \
 	for QT_DEP in $(QT_DEPS); do \
-		RESULT+=("$$(dpkg -S $$(basename "$$QT_DEP") 2>/dev/null | cut -d : -f 1 | sed '/-dev/d' | head -1)"); \
+		RESULT+=("$$(dpkg $(DPKG_ADMINDIR) -S $$(basename "$$QT_DEP") 2>/dev/null | $(DROP_BUILD_ARCH) | cut -d : -f 1 | sed '/-dev/d' | head -1)"); \
 	done; \
 	printf '%s,' "$${RESULT[@]}" \
 )
@@ -49,8 +65,16 @@ endif
 %:
 	dh $@ --builddirectory=$(BUILDDIR) --destdir=$(TARGET) --buildsystem=cmake+ninja
 
+ifneq ($(CROSS_TOOLCHAIN_FILE),)
+# debhelper's cross build defaults are not usable with the armv6 toolchain (clang + Raspbian sysroot)
+override_dh_auto_configure:
+	cmake -S . -B $(BUILDDIR) -G Ninja -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_TOOLCHAIN_FILE=$(CROSS_TOOLCHAIN_FILE) \
+		-DCPACK_SYSTEM_PROCESSOR=armv6 -DQT_HOST_PATH=/usr -DQT_HOST_PATH_CMAKE_DIR=/usr/lib/$(DEB_BUILD_GNU_TYPE)/cmake \
+		$(CMAKE_ENVIRONMENT) -DFETCHCONTENT_FULLY_DISCONNECTED=OFF
+else
 override_dh_auto_configure:
 	dh_auto_configure -- $(CMAKE_ENVIRONMENT) -DFETCHCONTENT_FULLY_DISCONNECTED=OFF
+endif
 
 override_dh_auto_build:
 	ninja -C $(BUILDDIR)
@@ -76,7 +100,7 @@ override_dh_fixperms:
 	find $(TARGET)/usr -type d -exec chmod 0755 {} \;
 
 override_dh_strip:
-	strip --verbose --strip-unneeded --remove-section=.comment --remove-section=.note $(TARGET)/usr/share/hyperion/bin/hyperion*
+	$(STRIP) --verbose --strip-unneeded --remove-section=.comment --remove-section=.note $(TARGET)/usr/share/hyperion/bin/hyperion*
 
 # skipped targets
 override_dh_auto_test:

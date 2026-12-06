@@ -1,0 +1,40 @@
+name: Cross build Hyperion DEB package
+description: Cross compiles Hyperion for armhf on an amd64 host (without Docker)
+inputs:
+  distribution:
+    description: Linux distribution to build (debian = Raspbian armv6, ubuntu = armv7)
+    required: true
+  codename:
+    description: Linux codename to build
+    required: true
+  workingDirectory:
+    description: Working directory
+    required: false
+    default: ${{ github.workspace }}
+runs:
+  using: composite
+  steps:
+    - name: 🔧 Install build tools
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends mmdebstrap debootstrap ubuntu-keyring qemu-user-static binfmt-support curl
+
+    - name: 👷 Cross building Hyperion
+      shell: bash
+      working-directory: ${{ inputs.workingDirectory }}
+      run: |
+        mkdir -p deploy
+        RAW_BUILD_MESSAGE="${BUILD_MESSAGE_INPUT:-Automated build}"
+        SAFE_BUILD_MESSAGE=$(printf '%s' "${RAW_BUILD_MESSAGE}" | tr '\r\n\t' '   ' | sed -E 's/[[:cntrl:]]//g; s/[[:space:]]+/ /g; s/^ +//; s/ +$//')
+        SAFE_BUILD_MESSAGE="${SAFE_BUILD_MESSAGE:0:200}"
+        export VERSION="$(cat .version)"
+        export BUILD_MESSAGE="${SAFE_BUILD_MESSAGE:-Automated build}"
+        sudo --preserve-env=DISTRIBUTION,CODENAME,SOURCE_DIR,DEPLOY_DIR,VERSION,BUILD_MESSAGE \
+          "${{ github.action_path }}/crossbuild.sh"
+      env:
+        DISTRIBUTION: ${{ inputs.distribution }}
+        CODENAME: ${{ inputs.codename }}
+        SOURCE_DIR: ${{ inputs.workingDirectory }}
+        DEPLOY_DIR: ${{ inputs.workingDirectory }}/deploy
+        BUILD_MESSAGE_INPUT: ${{ github.event.commits[0].message || github.event.head_commit.message || github.event.pull_request.title || github.event_name }}

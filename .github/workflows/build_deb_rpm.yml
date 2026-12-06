@@ -91,7 +91,16 @@ jobs:
             tr -d '\n' < .version > temp && mv temp .version
           fi
 
+      - name: 👷 Cross build
+        if: ${{ matrix.architecture[0] == 'armhf' }}
+        uses: ./releases-ci/.github/actions/crossbuild
+        with:
+          workingDirectory: ${{ github.workspace }}/
+          distribution: ${{ matrix.os.distribution }}
+          codename: ${{ matrix.os.codename }}
+
       - name: 👷 Build
+        if: ${{ matrix.architecture[0] != 'armhf' }}
         uses: ./releases-ci/.github/actions/build
         with:
           workingDirectory: ${{ github.workspace }}/
