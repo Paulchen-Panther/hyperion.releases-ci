@@ -18,7 +18,7 @@ runs:
       shell: bash
       run: |
         sudo apt-get update
-        sudo apt-get install -y --no-install-recommends mmdebstrap debootstrap ubuntu-keyring qemu-user-static binfmt-support curl
+        sudo apt-get install -y --no-install-recommends mmdebstrap debootstrap arch-test ubuntu-keyring qemu-user-static binfmt-support curl
 
     - name: 👷 Cross building Hyperion
       shell: bash
